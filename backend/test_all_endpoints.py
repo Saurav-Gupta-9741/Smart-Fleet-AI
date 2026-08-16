@@ -23,8 +23,7 @@ if __name__ == "__main__":
     test_get("/")
     test_get("/api/fleet/vehicles")
     test_get("/api/fleet/potholes")
-    test_get("/api/v2v/platoons")
-    
+
     # Test VRP
     test_post("/api/optimize-route", {
         "depot": {"lat": 28.6139, "lng": 77.2090},
@@ -32,10 +31,7 @@ if __name__ == "__main__":
         "fleet": [{"id": "V1", "capacity_kg": 1000}],
         "mode": "balanced"
     })
-    
-    # Test EKF
-    test_post("/api/dead-reckoning/simulate", {"total_steps": 60, "tunnel_start": 20, "tunnel_end": 40})
-    
+
     # Test 3D Packing
     test_post("/api/pack-3d", {
         "container_dim": {"length_cm": 600, "width_cm": 240, "height_cm": 240},

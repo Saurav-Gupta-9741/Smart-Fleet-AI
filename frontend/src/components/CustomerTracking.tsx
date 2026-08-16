@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { User, Search, Clock, MapPin, CheckCircle2, ShieldCheck, Truck, Thermometer, Info, Package, Navigation } from 'lucide-react';
 
 interface Vehicle {
@@ -12,7 +12,6 @@ interface Vehicle {
   cargo_weight_kg: number;
   capacity_kg: number;
   cargo_temp_c: number;
-  driver_fatigue: string;
   status: string;
   current_destination: string;
 }
@@ -72,14 +71,34 @@ export const CustomerTracking: React.FC<CustomerTrackingProps> = ({ vehicles }) 
 
   const target = destCoords[activeVehicle.current_destination] || { lat: 28.4744, lng: 77.5040 };
 
-  // Calculate real distance remaining in km
-  const dLat = target.lat - activeVehicle.lat;
-  const dLng = target.lng - activeVehicle.lng;
-  const distKm = Number((Math.sqrt(dLat*dLat + dLng*dLng) * 111.0).toFixed(1));
+  // Real road-network distance + travel time via OSRM (fallback: straight-line).
+  const [route, setRoute] = useState<{ distance_km: number; duration_min: number; source: string } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const wp = [
+      { lat: activeVehicle.lat, lng: activeVehicle.lng },
+      { lat: target.lat, lng: target.lng }
+    ];
+    // Straight-line fallback estimate while the request resolves.
+    const dLat = (target.lat - activeVehicle.lat) * 111.0;
+    const dLng = (target.lng - activeVehicle.lng) * 111.0;
+    const straightKm = Math.sqrt(dLat * dLat + dLng * dLng);
+    const speed = Math.max(15.0, activeVehicle.speed_kmh);
+    setRoute({ distance_km: Number(straightKm.toFixed(1)), duration_min: Math.max(8, Math.round((straightKm / speed) * 60)), source: 'straight-line' });
+    fetch('http://127.0.0.1:8000/api/route/waypoints', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ waypoints: wp })
+    })
+      .then(r => r.json())
+      .then(d => { if (!cancelled && d && d.distance_km != null) setRoute({ distance_km: d.distance_km, duration_min: d.duration_min, source: d.source }); })
+      .catch(() => { /* keep straight-line fallback */ });
+    return () => { cancelled = true; };
+  }, [activeVehicle.lat, activeVehicle.lng, target.lat, target.lng, activeVehicle.speed_kmh]);
 
-  // Compute dynamic ETA in minutes
-  const speed = Math.max(15.0, activeVehicle.speed_kmh);
-  const etaMins = Math.max(8, Math.round((distKm / speed) * 60));
+  const distKm = route?.distance_km ?? 0;
+  const etaMins = Math.max(8, Math.round(route?.duration_min ?? 0));
+  const routeSource = route?.source || 'straight-line';
 
   // Dynamic timeline step calculation
   const isNear = distKm < 8.0;
@@ -173,7 +192,7 @@ export const CustomerTracking: React.FC<CustomerTrackingProps> = ({ vehicles }) 
             <div className="bg-slate-950/80 p-3.5 rounded-xl border border-slate-800 space-y-1">
               <h4 className="font-bold text-emerald-400">1. Dynamic ETA Prediction</h4>
               <p className="text-[11px] text-slate-400">
-                Calculates real-time ETA by dividing geodesic remaining distance by active vehicle telemetry velocity, continuously adjusting as highway traffic conditions change.
+                Computes remaining distance and travel time from the live vehicle position to the destination using the real OSRM road network (not straight-line), so the ETA reflects actual routable roads.
               </p>
             </div>
 
@@ -224,6 +243,9 @@ export const CustomerTracking: React.FC<CustomerTrackingProps> = ({ vehicles }) 
             </div>
             <div className="text-2xl font-black text-white font-mono mt-0.5">
               {isDelivered ? 'DELIVERED AT DESTINATION' : `${etaMins} Mins (${distKm} km remaining)`}
+            </div>
+            <div className={`text-[9px] mt-1 font-mono ${routeSource === 'osrm' ? 'text-emerald-400' : 'text-amber-400'}`}>
+              {routeSource === 'osrm' ? 'ROAD NETWORK (OSRM)' : 'STRAIGHT-LINE EST.'}
             </div>
           </div>
         </div>

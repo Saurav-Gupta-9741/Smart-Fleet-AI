@@ -2,15 +2,6 @@ import math
 import time
 from typing import List, Dict, Any
 
-def haversine_distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Calculates distance in meters between two lat/lng coordinates."""
-    R = 6371000.0 # Earth radius in meters
-    dlat = math.radians(lat2 - lat1)
-    dlon = math.radians(lon2 - lon1)
-    a = (math.sin(dlat / 2) ** 2 +
-         math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon / 2) ** 2)
-    c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-    return R * c
 
 # Pan-India Major Logistics Highways & Expressways Corridors
 DELHI_EXPRESSWAY = [
@@ -59,11 +50,9 @@ INITIAL_VEHICLES = [
         "cargo_weight_kg": 3400,
         "capacity_kg": 4000,
         "cargo_temp_c": 22.5,
-        "driver_fatigue": "ALERT",
         "status": "EN_ROUTE",
         "current_destination": "Greater Noida Expressway",
         "signal_status": "ONLINE_4G",
-        "platoon_id": "PLATOON-ALPHA",
         "route_index": 0,
         "corridor_name": "DELHI"
     },
@@ -79,11 +68,9 @@ INITIAL_VEHICLES = [
         "cargo_weight_kg": 2100,
         "capacity_kg": 3000,
         "cargo_temp_c": -18.2,
-        "driver_fatigue": "ALERT",
         "status": "EN_ROUTE",
         "current_destination": "Greater Noida Expressway",
         "signal_status": "ONLINE_5G",
-        "platoon_id": "PLATOON-ALPHA",
         "route_index": 0,
         "corridor_name": "DELHI"
     },
@@ -99,11 +86,9 @@ INITIAL_VEHICLES = [
         "cargo_weight_kg": 2400,
         "capacity_kg": 3500,
         "cargo_temp_c": -17.5,
-        "driver_fatigue": "ALERT",
         "status": "EN_ROUTE",
         "current_destination": "Pune Chakan Logistics Park",
         "signal_status": "ONLINE_5G",
-        "platoon_id": None,
         "route_index": 0,
         "corridor_name": "MUMBAI"
     },
@@ -119,11 +104,9 @@ INITIAL_VEHICLES = [
         "cargo_weight_kg": 1950,
         "capacity_kg": 2800,
         "cargo_temp_c": -18.0,
-        "driver_fatigue": "DROWSY_WARNING",
         "status": "ATTENTION_REQUIRED",
         "current_destination": "Chennai Sriperumbudur Port",
         "signal_status": "ONLINE_4G",
-        "platoon_id": None,
         "route_index": 0,
         "corridor_name": "BENGALURU"
     },
@@ -139,11 +122,9 @@ INITIAL_VEHICLES = [
         "cargo_weight_kg": 3100,
         "capacity_kg": 4500,
         "cargo_temp_c": 24.0,
-        "driver_fatigue": "ALERT",
         "status": "EN_ROUTE",
         "current_destination": "Vijayawada Logistics Corridor",
         "signal_status": "ONLINE_5G",
-        "platoon_id": None,
         "route_index": 0,
         "corridor_name": "HYDERABAD"
     }
@@ -155,11 +136,61 @@ POTHOLE_HAZARDS = [
     {"id": "POT-003", "lat": 12.8399, "lng": 77.9472, "g_force": 3.1, "severity": "MODERATE", "reported_by": "V-104", "timestamp": "15:01:05"}
 ]
 
+def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    R = 6371.0
+    dlat = math.radians(lat2 - lat1)
+    dlng = math.radians(lng2 - lng1)
+    a = (math.sin(dlat / 2) ** 2 +
+         math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlng / 2) ** 2)
+    return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def _interpolate_polyline(geometry: List[List[float]], fraction: float) -> List[float]:
+    """
+    Returns the [lat, lng] point at the given fraction (0..1) of total arc length
+    along a polyline stored as [[lat, lng], ...]. Clamped to the ends.
+    """
+    if not geometry:
+        return [0.0, 0.0]
+    if len(geometry) == 1 or fraction <= 0:
+        return [geometry[0][0], geometry[0][1]]
+    if fraction >= 1:
+        last = geometry[-1]
+        return [last[0], last[1]]
+
+    cum = [0.0]
+    for i in range(1, len(geometry)):
+        cum.append(cum[-1] + _haversine_km(geometry[i-1][0], geometry[i-1][1], geometry[i][0], geometry[i][1]))
+    total = cum[-1]
+    if total <= 0:
+        return [geometry[0][0], geometry[0][1]]
+    target = fraction * total
+
+    for i in range(1, len(geometry)):
+        if cum[i] >= target:
+            seg_len = cum[i] - cum[i-1]
+            if seg_len <= 0:
+                return [geometry[i][0], geometry[i][1]]
+            local = (target - cum[i-1]) / seg_len
+            lat = geometry[i-1][0] + (geometry[i][0] - geometry[i-1][0]) * local
+            lng = geometry[i-1][1] + (geometry[i][1] - geometry[i-1][1]) * local
+            return [round(lat, 6), round(lng, 6)]
+    return [geometry[-1][0], geometry[-1][1]]
+
+
+# How much real-world time elapses per 2s telemetry tick (so demo motion is visible
+# but still proportional to each vehicle's actual speed).
+SIMULATION_TIME_SCALE = 120.0
+TICK_INTERVAL_S = 2.0
+
+
 class FleetManager:
     def __init__(self):
         self.vehicles = [dict(v) for v in INITIAL_VEHICLES]
         self.potholes = list(POTHOLE_HAZARDS)
         self.step_count = 0
+        for v in self.vehicles:
+            self._build_route_for_vehicle(v)
 
     def get_corridor_waypoints(self, name: str):
         if name == "MUMBAI": return MUMBAI_PUNE_EXPRESSWAY
@@ -168,64 +199,97 @@ class FleetManager:
         if name == "KOLKATA": return KOLKATA_EXPRESSWAY
         return DELHI_EXPRESSWAY
 
+    def _build_route_for_vehicle(self, v: Dict[str, Any]) -> None:
+        """
+        Builds a real road-network route (OSRM) from the vehicle's origin to the
+        corridor's destination, and records the intermediate city stops. Falls back
+        to a straight-line polyline through the corridor cities if OSRM is offline.
+        """
+        corridor = self.get_corridor_waypoints(v.get("corridor_name", "DELHI"))
+        if not corridor:
+            v["route_geometry"] = []
+            v["route_stops"] = []
+            v["route_total_km"] = 0.0
+            v["route_progress"] = 0.0
+            v["route_distance_remaining_km"] = 0.0
+            return
+
+        origin = {"lat": corridor[0]["lat"], "lng": corridor[0]["lng"]}
+        destination = {"lat": corridor[-1]["lat"], "lng": corridor[-1]["lng"]}
+        stops = [{"lat": c["lat"], "lng": c["lng"], "name": c["city"]} for c in corridor[1:]]
+
+        waypoints = [origin] + [{"lat": c["lat"], "lng": c["lng"]} for c in corridor[1:]]
+        geometry: List[List[float]] = []
+        total_km = 0.0
+        source = "straight-line"
+
+        try:
+            from app.routing import build_route_geometry
+            route = build_route_geometry(waypoints)
+            if route and route.get("geometry"):
+                # convert [lng, lat] -> [lat, lng] for the map
+                geometry = [[pt[1], pt[0]] for pt in route["geometry"]]
+                total_km = route.get("distance_km") or sum(
+                    _haversine_km(geometry[i][0], geometry[i][1], geometry[i+1][0], geometry[i+1][1])
+                    for i in range(len(geometry) - 1)
+                )
+                source = route.get("source", "osrm")
+        except Exception:
+            geometry = [[c["lat"], c["lng"]] for c in corridor]
+            total_km = sum(_haversine_km(geometry[i][0], geometry[i][1], geometry[i+1][0], geometry[i+1][1])
+                           for i in range(len(geometry) - 1))
+
+        v["route_geometry"] = geometry
+        v["route_stops"] = stops
+        v["route_origin"] = origin
+        v["route_destination"] = destination
+        v["route_total_km"] = round(total_km, 2)
+        v["route_source"] = source
+        v["route_progress"] = 0.0
+        v["route_distance_remaining_km"] = round(total_km, 2)
+
     def tick(self) -> List[Dict[str, Any]]:
-        """Moves Pan-India vehicles along real highway waypoints."""
+        """Moves each active vehicle along its real road-network route geometry."""
         self.step_count += 1
-        
+
         for v in self.vehicles:
-            if v["status"] in ["EN_ROUTE", "DELIVERING", "ATTENTION_REQUIRED"]:
-                waypoints = self.get_corridor_waypoints(v.get("corridor_name", "DELHI"))
-                curr_idx = v.get("route_index", 0)
-                next_idx = (curr_idx + 1) % len(waypoints)
+            if v["status"] not in ["EN_ROUTE", "DELIVERING", "ATTENTION_REQUIRED"]:
+                continue
 
-                target = waypoints[next_idx]
-                v["current_destination"] = target["city"]
+            geometry = v.get("route_geometry") or []
+            total_km = v.get("route_total_km") or 0.0
+            if len(geometry) < 2 or total_km <= 0:
+                continue
 
-                curr_lat, curr_lng = v["lat"], v["lng"]
+            dt_real_s = TICK_INTERVAL_S * SIMULATION_TIME_SCALE
+            # Slower apparent progress when flagged for attention.
+            factor = 1.0 if v["status"] != "ATTENTION_REQUIRED" else 0.6
+            progress_step = ((v.get("speed_kmh", 50.0) / 3600.0) * dt_real_s * factor) / total_km
+            new_progress = v.get("route_progress", 0.0) + progress_step
 
-                d_lat = target["lat"] - curr_lat
-                d_lng = target["lng"] - curr_lng
-                dist_step = math.sqrt(d_lat*d_lat + d_lng*d_lng)
+            if new_progress >= 1.0:
+                # Reached the destination: reset to the origin and continue the loop.
+                new_progress = 0.0
+                v["current_destination"] = (v.get("route_destination") or {}).get("name", v.get("current_destination"))
 
-                if dist_step < 0.004:
-                    v["route_index"] = next_idx
-                else:
-                    # Smooth visible movement step
-                    step_size = 0.0008 if v["status"] != "ATTENTION_REQUIRED" else 0.0005
-                    v["lat"] = round(curr_lat + (d_lat / dist_step) * step_size, 6)
-                    v["lng"] = round(curr_lng + (d_lng / dist_step) * step_size, 6)
+            v["route_progress"] = round(new_progress, 4)
+            point = _interpolate_polyline(geometry, new_progress)
+            v["lat"], v["lng"] = point
+            v["route_distance_remaining_km"] = round(total_km * (1.0 - new_progress), 2)
 
-                v["speed_kmh"] = round(max(35.0, min(80.0, v["speed_kmh"] + (0.5 if self.step_count % 2 == 0 else -0.5))), 1)
+            # Next upcoming stop along the corridor.
+            stops = v.get("route_stops") or []
+            if stops:
+                remaining_frac = 1.0 - new_progress
+                est_stops_remaining = remaining_frac * len(geometry)
+                v["current_destination"] = stops[min(len(stops) - 1, max(0, int(est_stops_remaining * 0.7)))]["name"]
 
-                if v["battery_charge_pct"] > 5 and self.step_count % 15 == 0:
-                    v["battery_charge_pct"] -= 1
+            v["speed_kmh"] = round(max(35.0, min(80.0, v["speed_kmh"] + (0.5 if self.step_count % 2 == 0 else -0.5))), 1)
+
+            if v["battery_charge_pct"] > 5 and self.step_count % 15 == 0:
+                v["battery_charge_pct"] -= 1
 
         return self.vehicles
 
-    def get_v2v_platoons(self) -> List[Dict[str, Any]]:
-        v101 = next(v for v in self.vehicles if v["id"] == "V-101")
-        v102 = next(v for v in self.vehicles if v["id"] == "V-102")
-
-        distance_meters = round(haversine_distance_m(v101["lat"], v101["lng"], v102["lat"], v102["lng"]), 1)
-        drag_reduction_pct = round(max(0.0, min(35.0, 38.0 * (1.0 - min(1.0, distance_meters / 150.0)))), 1)
-        fuel_saved_l100km = round((drag_reduction_pct / 100.0) * 13.5, 2)
-
-        link_quality = "EXCELLENT_BLE_98%" if distance_meters < 50.0 else ("GOOD_BLE_85%" if distance_meters < 120.0 else "WEAK_MESH_SIGNAL")
-
-        return [
-            {
-                "platoon_id": "PLATOON-ALPHA",
-                "leader_vehicle_id": "V-101",
-                "leader_vehicle_name": v101["name"],
-                "follower_vehicle_id": "V-102",
-                "follower_vehicle_name": v102["name"],
-                "corridor": "Yamuna & Noida Expressway Corridor",
-                "drafting_distance_meters": distance_meters,
-                "drag_reduction_pct": drag_reduction_pct,
-                "fuel_savings_liters_per_100km": fuel_saved_l100km,
-                "v2v_link_quality": link_quality,
-                "status": "PLATOON_ACTIVE" if distance_meters < 150.0 else "DRAFT_DISTANCE_EXCEEDED"
-            }
-        ]
 
 fleet_manager = FleetManager()

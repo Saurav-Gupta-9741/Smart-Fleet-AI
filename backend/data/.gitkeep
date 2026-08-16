@@ -1,0 +1,2 @@
+# This directory holds runtime SQLite data (fleet_storage.db) at `backend/data/`.
+# Keep the folder in version control, but ignore its generated contents.

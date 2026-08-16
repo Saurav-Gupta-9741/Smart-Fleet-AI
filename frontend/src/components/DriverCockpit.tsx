@@ -1,24 +1,17 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  Truck, 
-  Navigation, 
-  Battery, 
-  Fuel, 
-  Thermometer, 
-  Zap, 
-  AlertTriangle, 
-  ShieldCheck, 
-  Mic, 
-  Volume2, 
-  Radio, 
-  Compass, 
-  Clock,
-  PhoneCall,
+import {
+  Truck,
+  Navigation,
+  Battery,
+  Fuel,
+  Thermometer,
+  AlertTriangle,
+  ShieldCheck,
+  Radio,
+  Compass,
   Sun,
-  Moon,
-  ChevronRight
+  Moon
 } from 'lucide-react';
-import { VoiceCopilot } from './VoiceCopilot';
 
 interface Vehicle {
   id: string;
@@ -32,11 +25,9 @@ interface Vehicle {
   cargo_weight_kg: number;
   capacity_kg: number;
   cargo_temp_c: number;
-  driver_fatigue: string;
   status: string;
   current_destination: string;
   signal_status: string;
-  platoon_id?: string | null;
 }
 
 interface DriverCockpitProps {
@@ -53,7 +44,6 @@ export const DriverCockpit: React.FC<DriverCockpitProps> = ({
   const [activeDriverId, setActiveDriverId] = useState<string>(selectedVehicleId || vehicles[0]?.id || 'V-101');
   const [nightMode, setNightMode] = useState<boolean>(true);
   const [potholes, setPotholes] = useState<any[]>([]);
-  const [platooningLocked, setPlatooningLocked] = useState<boolean>(false);
   const [sosActive, setSosActive] = useState<boolean>(false);
   const [hazardReported, setHazardReported] = useState<boolean>(false);
 
@@ -87,9 +77,8 @@ export const DriverCockpit: React.FC<DriverCockpitProps> = ({
       cargo_weight_kg: 3400,
       capacity_kg: 4000,
       cargo_temp_c: -18.4,
-      driver_fatigue: 'ALERT',
+      current_destination: 'Delhi Hub',
       status: 'EN_ROUTE',
-      current_destination: 'Greater Noida Expressway',
       signal_status: '5G_CARRIER_LOCK'
     };
   }, [vehicles, activeDriverId]);
@@ -99,16 +88,22 @@ export const DriverCockpit: React.FC<DriverCockpitProps> = ({
   const isSpeeding = currentTruck.speed_kmh > speedLimit;
   const isReefer = currentTruck.cargo_temp_c < 0;
 
-  // Nearby platoon peer candidate (e.g. any other vehicle on fleet)
-  const nearbyPeer = useMemo(() => {
-    return vehicles.find(v => v.id !== currentTruck.id) || null;
-  }, [vehicles, currentTruck.id]);
-
-  // Nearest pothole distance (rough approximation in meters from coords)
+  // Nearest road hazard by straight-line distance from the live vehicle position
   const nearestPothole = useMemo(() => {
     if (!potholes.length) return null;
-    return potholes[0];
-  }, [potholes]);
+    const haversineKm = (a: any, b: any) => {
+      const R = 6371.0;
+      const dLat = (b.lat - a.lat) * Math.PI / 180;
+      const dLng = (b.lng - a.lng) * Math.PI / 180;
+      const s = Math.sin(dLat / 2) ** 2 +
+        Math.cos(a.lat * Math.PI / 180) * Math.cos(b.lat * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
+    };
+    const origin = { lat: currentTruck.lat, lng: currentTruck.lng };
+    const sorted = [...potholes].sort((x, y) => haversineKm(origin, x) - haversineKm(origin, y));
+    const nearest = sorted[0];
+    return { ...nearest, distance_km: Number(haversineKm(origin, nearest).toFixed(1)) };
+  }, [potholes, currentTruck.lat, currentTruck.lng]);
 
   const handleReportPothole = () => {
     setHazardReported(true);
@@ -289,7 +284,7 @@ export const DriverCockpit: React.FC<DriverCockpitProps> = ({
 
             <p className="text-xs text-slate-300">
               {nearestPothole ? (
-                <>Upcoming road hazard reported <strong>~450m ahead</strong> on active corridor (Severity: <span className="text-rose-400 font-bold">{nearestPothole.severity || 'HIGH'}</span> • G-Force: <span className="text-amber-300 font-bold">{nearestPothole.g_force}G</span>).</>
+                <>Nearest road hazard on active corridor (~<span className="text-amber-300 font-bold">{nearestPothole.distance_km} km</span> ahead • Severity: <span className="text-rose-400 font-bold">{nearestPothole.severity || 'HIGH'}</span>).</>
               ) : (
                 'Corridor radar clear. No immediate surface anomalies detected in 2km radius.'
               )}
@@ -311,7 +306,7 @@ export const DriverCockpit: React.FC<DriverCockpitProps> = ({
           </div>
         </div>
 
-        {/* RIGHT COLUMN: Reefer Monitor, Platooning Draft, Driver Safety, Voice Assistant (5 Cols) */}
+        {/* RIGHT COLUMN: Reefer Monitor, Driver Safety, SOS (5 Cols) */}
         <div className="lg:col-span-5 space-y-5">
           
           {/* COLD CHAIN CARGO REEFER MONITOR CARD */}
@@ -351,56 +346,18 @@ export const DriverCockpit: React.FC<DriverCockpitProps> = ({
             </div>
           </div>
 
-          {/* 1-TAP V2V PLATOONING DRAFT CARD (56px Touch Target) */}
-          <div className="glass-panel p-5 rounded-3xl border border-cyan-500/40 bg-gradient-to-b from-cyan-950/30 to-slate-900/50 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Zap className="w-5 h-5 text-amber-400" />
-                <h3 className="text-sm font-bold font-['Outfit'] text-white">
-                  AERODYNAMIC V2V PLATOONING
-                </h3>
-              </div>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">
-                14.2% FUEL SAVE
-              </span>
-            </div>
-
-            <p className="text-xs text-slate-300">
-              {platooningLocked ? (
-                <>✓ Platoon Locked with <strong>{nearbyPeer?.id || 'V-102'}</strong> on NH48. Radar auto-spacing: <strong>15 meters</strong>.</>
-              ) : nearbyPeer ? (
-                <>Peer truck <strong>{nearbyPeer.id} ({nearbyPeer.driver_name})</strong> detected <strong>120m ahead</strong> on current corridor.</>
-              ) : (
-                'Scanning for nearby corridor vehicles for aerodynamic drafting.'
-              )}
-            </p>
-
-            <button
-              onClick={() => setPlatooningLocked(!platooningLocked)}
-              aria-label="Toggle V2V Platooning Draft"
-              className={`w-full min-h-[56px] py-3.5 px-4 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 transition-all shadow-lg active:scale-95 ${
-                platooningLocked
-                  ? 'bg-gradient-to-r from-amber-600 to-yellow-600 text-slate-950 shadow-amber-500/25'
-                  : 'bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white shadow-cyan-500/25'
-              }`}
-            >
-              <Zap className="w-5 h-5" />
-              {platooningLocked ? 'DISENGAGE PLATOON DRAFTING' : '⚡ 1-TAP LOCK PLATOON WITH PEER TRUCK'}
-            </button>
-          </div>
-
-          {/* DRIVER SAFETY & FATIGUE STATUS */}
+          {/* TRUCK OPERATIONAL STATUS */}
           <div className="glass-panel p-5 rounded-3xl border border-slate-800 flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className={`p-3 rounded-2xl ${
-                currentTruck.driver_fatigue === 'ALERT' ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' : 'bg-rose-950 text-rose-400 border border-rose-800'
+                currentTruck.status === 'ATTENTION_REQUIRED' ? 'bg-rose-950 text-rose-400 border border-rose-800' : 'bg-emerald-950 text-emerald-400 border border-emerald-800'
               }`}>
                 <ShieldCheck className="w-6 h-6" />
               </div>
               <div>
-                <span className="text-[10px] font-black uppercase text-slate-500">EDGE FATIGUE MONITOR</span>
-                <h4 className="text-base font-bold text-white">Status: {currentTruck.driver_fatigue}</h4>
-                <p className="text-xs text-slate-400">Eye Aspect Ratio: 0.32 (Nominal)</p>
+                <span className="text-[10px] font-black uppercase text-slate-500">OPERATIONAL STATUS</span>
+                <h4 className="text-base font-bold text-white">{currentTruck.status}</h4>
+                <p className="text-xs text-slate-400">Destination: {currentTruck.current_destination}</p>
               </div>
             </div>
 
@@ -416,11 +373,6 @@ export const DriverCockpit: React.FC<DriverCockpitProps> = ({
             >
               {sosActive ? 'SOS ACTIVE' : 'SOS DISPATCH'}
             </button>
-          </div>
-
-          {/* IN-CAB VOICE COPILOT INTEGRATION */}
-          <div className="glass-panel p-4 rounded-3xl border border-slate-800 bg-slate-950/60">
-            <VoiceCopilot vehicles={vehicles} activeVehicle={currentTruck} />
           </div>
         </div>
       </div>

@@ -28,11 +28,15 @@ interface Vehicle {
   cargo_weight_kg: number;
   capacity_kg: number;
   cargo_temp_c: number;
-  driver_fatigue: string;
   status: string;
   current_destination: string;
   signal_status: string;
-  platoon_id?: string | null;
+  route_geometry?: [number, number][];
+  route_stops?: { lat: number; lng: number; name: string }[];
+  route_destination?: { lat: number; lng: number } | null;
+  route_total_km?: number;
+  route_progress?: number;
+  route_distance_remaining_km?: number;
 }
 
 interface CommandCenterProps {
@@ -50,6 +54,8 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({ vehicles, onSelect
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const leafletMapRef = useRef<L.Map | null>(null);
   const markersRef = useRef<{ [key: string]: L.Marker }>({});
+  const routeLinesRef = useRef<{ [key: string]: L.Polyline }>({});
+  const stopMarkersRef = useRef<{ [key: string]: L.LayerGroup }>({});
   const lastWsTimestampRef = useRef<number>(Date.now());
   const boundsInitializedRef = useRef<boolean>(false);
 
@@ -57,23 +63,21 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({ vehicles, onSelect
 
   // ===== DYNAMICALLY COMPUTED KPI CARDS (Zero Hardcoded Values) =====
   const kpis = useMemo(() => {
-    if (!vehicles.length) return { activeCount: 0, activePct: 0, latencyMs: 0, safetyScore: 0, alertCount: 0, onTimePct: 0 };
+    if (!vehicles.length) return { activeCount: 0, activePct: 0, latencyMs: 0, alertCount: 0, inTransitCount: 0 };
 
     const activeCount = vehicles.filter(v => v.status !== 'IDLE_STATIONARY').length;
     const activePct = Math.round((activeCount / vehicles.length) * 100);
-    
+
     // Telemetry latency: real round-trip measurement from last WebSocket message
     const latencyMs = Math.max(1, Date.now() - lastWsTimestampRef.current);
-    
-    // Driver Safety Score: computed from fatigue alerts
-    const alertCount = vehicles.filter(v => v.driver_fatigue !== 'ALERT' && v.driver_fatigue !== 'RESTING').length;
-    const safetyScore = Math.round(((vehicles.length - alertCount) / vehicles.length) * 100 * 10) / 10;
 
-    // On-Time: vehicles actively EN_ROUTE vs total dispatched
-    const dispatchedCount = vehicles.filter(v => v.status !== 'IDLE_STATIONARY').length;
-    const onTimePct = dispatchedCount > 0 ? Math.round((vehicles.filter(v => v.status === 'EN_ROUTE' || v.status === 'DELIVERING').length / dispatchedCount) * 100 * 10) / 10 : 0;
+    // Vehicles flagged for operator attention (real status field)
+    const alertCount = vehicles.filter(v => v.status === 'ATTENTION_REQUIRED').length;
 
-    return { activeCount, activePct, latencyMs, safetyScore, alertCount, onTimePct };
+    // Vehicles actively en-route or delivering
+    const inTransitCount = vehicles.filter(v => v.status === 'EN_ROUTE' || v.status === 'DELIVERING').length;
+
+    return { activeCount, activePct, latencyMs, alertCount, inTransitCount };
   }, [vehicles]);
 
   // Update WebSocket timestamp for latency tracking
@@ -182,6 +186,97 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({ vehicles, onSelect
     });
   }, [vehicles, selectedId, streamPaused]);
 
+  // Draw each vehicle's real road route, intermediate stops, and destination
+  useEffect(() => {
+    const map = leafletMapRef.current;
+    if (!map) return;
+
+    const activeIds = new Set(vehicles.map(v => v.id));
+
+    // Remove route visuals for vehicles no longer present
+    Object.keys(routeLinesRef.current).forEach(id => {
+      if (!activeIds.has(id)) {
+        routeLinesRef.current[id].remove();
+        delete routeLinesRef.current[id];
+      }
+    });
+    Object.keys(stopMarkersRef.current).forEach(id => {
+      if (!activeIds.has(id)) {
+        stopMarkersRef.current[id].remove();
+        delete stopMarkersRef.current[id];
+      }
+    });
+
+    const stopIcon = (label: string, color: string) => L.divIcon({
+      className: 'custom-stop-marker',
+      html: `<div style="background:${color};color:#fff;border:2px solid #fff;border-radius:50%;width:20px;height:20px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:bold;box-shadow:0 0 8px rgba(0,0,0,0.4);">${label}</div>`,
+      iconSize: [20, 20],
+      iconAnchor: [10, 10]
+    });
+    const destIcon = L.divIcon({
+      className: 'custom-dest-marker',
+      html: `<div style="background:#0f172a;color:#f59e0b;border:2px solid #f59e0b;border-radius:50%;width:26px;height:26px;display:flex;align-items:center;justify-content:center;font-size:13px;box-shadow:0 0 12px rgba(245,158,11,0.6);">🏁</div>`,
+      iconSize: [26, 26],
+      iconAnchor: [13, 13]
+    });
+
+    vehicles.forEach((v) => {
+      const geometry: [number, number][] = (v as any).route_geometry || [];
+      const stops: { lat: number; lng: number; name: string }[] = (v as any).route_stops || [];
+      const destination: [number, number] | null = (v as any).route_destination ? [v.route_destination.lat, v.route_destination.lng] : null;
+
+      if (geometry.length < 2 && stops.length === 0 && !destination) return;
+
+      // Route polyline (full corridor in slate, travelled portion highlighted in vehicle color)
+      if (geometry.length >= 2) {
+        const isSelected = v.id === selectedId;
+        const baseColor = isSelected ? '#06b6d4' : '#475569';
+        const highlightColor = v.status === 'ATTENTION_REQUIRED' ? '#ef4444' : (isSelected ? '#06b6d4' : '#3b82f6');
+
+        let line = routeLinesRef.current[v.id];
+        if (line) {
+          line.setLatLngs(geometry);
+        } else {
+          line = L.polyline(geometry, {
+            color: baseColor,
+            weight: isSelected ? 4 : 2.5,
+            opacity: isSelected ? 0.9 : 0.55,
+            dashArray: isSelected ? undefined : '4 6'
+          }).addTo(map);
+          routeLinesRef.current[v.id] = line;
+        }
+
+        // Draw the travelled portion (origin -> current position) in a bright color
+        const progress = Math.max(0, Math.min(1, (v as any).route_progress || 0));
+        const travelled = geometry.slice(0, Math.max(2, Math.round(progress * (geometry.length - 1)) + 1));
+        let travelledLine = (line as any)._travelled as L.Polyline | undefined;
+        if (travelledLine) travelledLine.remove();
+        const tLine = L.polyline(travelled, { color: highlightColor, weight: isSelected ? 5 : 3.5, opacity: 0.95 }).addTo(map);
+        (line as any)._travelled = tLine;
+      }
+
+      // Intermediate stop + destination markers (grouped so we can refresh per vehicle)
+      let group = stopMarkersRef.current[v.id];
+      if (!group) {
+        group = L.layerGroup().addTo(map);
+        stopMarkersRef.current[v.id] = group;
+      }
+      group.clearLayers();
+
+      stops.forEach((s, i) => {
+        const m = L.marker([s.lat, s.lng], { icon: stopIcon(String(i + 1), '#0e7490') });
+        m.bindPopup(`<div style="font-family:sans-serif;padding:4px;"><strong>${s.name}</strong><br/><span style="color:#64748b;font-size:11px;">Stop ${i + 1}</span></div>`);
+        group.addLayer(m);
+      });
+
+      if (destination) {
+        const dm = L.marker(destination, { icon: destIcon, zIndexOffset: 1000 });
+        dm.bindPopup(`<div style="font-family:sans-serif;padding:4px;"><strong>🏁 Destination</strong><br/><span style="color:#64748b;font-size:11px;">${v.current_destination}</span></div>`);
+        group.addLayer(dm);
+      }
+    });
+  }, [vehicles, selectedId]);
+
   const filteredVehicles = vehicles.filter(v => {
     const query = searchQuery.trim().toLowerCase();
     const matchesSearch = query === '' || 
@@ -194,7 +289,7 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({ vehicles, onSelect
     if (query !== '') return true;
 
     if (activeFilter === 'EN_ROUTE') return v.status === 'EN_ROUTE';
-    if (activeFilter === 'WARNING') return v.status === 'ATTENTION_REQUIRED' || v.driver_fatigue !== 'ALERT';
+    if (activeFilter === 'WARNING') return v.status === 'ATTENTION_REQUIRED';
     if (activeFilter === 'REEFER') return v.cargo_temp_c < 0;
     return true;
   });
@@ -229,26 +324,26 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({ vehicles, onSelect
 
         <div className="glass-panel p-5 rounded-2xl border border-slate-800/80 hover:border-slate-700 transition">
           <div className="flex items-center justify-between text-slate-400 mb-2 text-xs font-bold uppercase tracking-wider">
-            <span>Driver Safety Score</span>
+            <span>Needs Attention</span>
             <ShieldCheck className="w-4 h-4 text-purple-400" />
           </div>
           <div className="flex items-baseline justify-between">
-            <span className="text-2xl font-black font-['Outfit'] text-purple-300">{kpis.safetyScore} / 100</span>
+            <span className="text-2xl font-black font-['Outfit'] text-purple-300">{kpis.alertCount}</span>
             <span className={`text-xs font-semibold ${kpis.alertCount > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
-              {kpis.alertCount > 0 ? `${kpis.alertCount} Alert${kpis.alertCount > 1 ? 's' : ''} Flagged` : 'All Clear'}
+              {kpis.alertCount > 0 ? 'Flagged for review' : 'All clear'}
             </span>
           </div>
         </div>
 
         <div className="glass-panel p-5 rounded-2xl border border-slate-800/80 hover:border-slate-700 transition">
           <div className="flex items-center justify-between text-slate-400 mb-2 text-xs font-bold uppercase tracking-wider">
-            <span>On-Time Dispatch</span>
+            <span>In-Transit Shipments</span>
             <Clock className="w-4 h-4 text-amber-400" />
           </div>
           <div className="flex items-baseline justify-between">
-            <span className="text-2xl font-black font-['Outfit'] text-amber-300">{kpis.onTimePct}%</span>
+            <span className="text-2xl font-black font-['Outfit'] text-amber-300">{kpis.inTransitCount}</span>
             <span className="text-xs text-emerald-400 font-semibold">
-              {kpis.activeCount}/{vehicles.length} Dispatched
+              En-route / Delivering
             </span>
           </div>
         </div>
@@ -446,9 +541,9 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({ vehicles, onSelect
                 </div>
 
                 <div className="bg-slate-900 p-2.5 rounded-lg border border-slate-800">
-                  <div className="text-slate-500 text-[10px]">DRIVER SAFETY</div>
-                  <div className={`text-sm font-bold font-mono ${selectedVehicle.driver_fatigue === 'ALERT' ? 'text-emerald-400' : 'text-rose-400'}`}>
-                    {selectedVehicle.driver_fatigue}
+                  <div className="text-slate-500 text-[10px]">STATUS</div>
+                  <div className={`text-sm font-bold font-mono ${selectedVehicle.status === 'ATTENTION_REQUIRED' ? 'text-rose-400' : 'text-emerald-400'}`}>
+                    {selectedVehicle.status}
                   </div>
                 </div>
               </div>

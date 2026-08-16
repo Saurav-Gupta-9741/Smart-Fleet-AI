@@ -4,12 +4,8 @@ import { GlobalEventTicker } from './components/GlobalEventTicker';
 import { DriverCockpit } from './components/DriverCockpit';
 import { CommandCenter } from './components/CommandCenter';
 import { RouteOptimizer } from './components/RouteOptimizer';
-import { DeadReckoningSim } from './components/DeadReckoningSim';
 import { Cargo3DPacker } from './components/Cargo3DPacker';
 import { ColdChainMonitor } from './components/ColdChainMonitor';
-import { AcousticDiagnostics } from './components/AcousticDiagnostics';
-import { EdgeFatigueMonitor } from './components/EdgeFatigueMonitor';
-import { V2VPlatooning } from './components/V2VPlatooning';
 import { RoadHazardRadar } from './components/RoadHazardRadar';
 import { CustomerTracking } from './components/CustomerTracking';
 
@@ -110,11 +106,7 @@ export function App() {
         {/* WORKSPACE 3: EDGE AI & TELEMATICS LAB */}
         {activeWorkspace === 'edge_lab' && (
           <>
-            {activeTab === 'dead_reckoning' && <DeadReckoningSim />}
             {activeTab === 'cold_chain' && <ColdChainMonitor />}
-            {activeTab === 'acoustic' && <AcousticDiagnostics />}
-            {activeTab === 'fatigue' && <EdgeFatigueMonitor />}
-            {activeTab === 'platoon' && <V2VPlatooning />}
             {activeTab === 'hazards' && <RoadHazardRadar />}
           </>
         )}

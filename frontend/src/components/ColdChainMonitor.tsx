@@ -82,7 +82,7 @@ export const ColdChainMonitor: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-slate-400">
-            Predicts internal cargo temperature drift, perishable spoilage velocity, and automated emergency rerouting to cold storage hubs before cold-chain breach occurs.
+            Estimates reefer spoilage risk from live and ambient temperatures, and surfaces the nearest cold-storage hubs for manual emergency diversion.
           </p>
         </div>
 
@@ -113,10 +113,10 @@ export const ColdChainMonitor: React.FC = () => {
           <div className="flex items-center justify-between border-b border-cyan-800 pb-2">
             <div className="flex items-center gap-2 text-cyan-300 font-bold font-['Outfit'] text-sm">
               <Thermometer className="w-4 h-4 text-cyan-400" />
-              JUDGES' EVALUATION BRIEF: FOURIER HEAT FLUX & PREDICTIVE SPOILAGE SENTINEL
+              JUDGES' EVALUATION BRIEF: COLD-CHAIN SPOILAGE RISK & REEFER MONITOR
             </div>
             <span className="text-[10px] font-mono bg-cyan-900 px-2 py-0.5 rounded text-cyan-200">
-              Q10 BIOLOGICAL KINETICS
+              LIVE AMBIENT TELEMETRY
             </span>
           </div>
 
@@ -129,16 +129,16 @@ export const ColdChainMonitor: React.FC = () => {
             </div>
 
             <div className="bg-slate-950/80 p-3.5 rounded-xl border border-slate-800 space-y-1">
-              <h4 className="font-bold text-emerald-400">2. Fourier Heat Infiltration Equation</h4>
+              <h4 className="font-bold text-emerald-400">2. Spoilage Risk Estimation</h4>
               <p className="text-[11px] text-slate-400">
-                Calculates thermal conduction rate Q = U * A * (T_ambient - T_internal) + door infiltration convection during unloading dock breaches.
+                Estimates spoilage risk by comparing the live reefer temperature against the ambient temperature and the cargo's safety threshold, producing a 0-100% risk score.
               </p>
             </div>
 
             <div className="bg-slate-950/80 p-3.5 rounded-xl border border-slate-800 space-y-1">
-              <h4 className="font-bold text-rose-400">3. Proactive Cold Storage Reroute</h4>
+              <h4 className="font-bold text-rose-400">3. Emergency Cold-Storage Hubs</h4>
               <p className="text-[11px] text-slate-400">
-                If predicted temperature breaches safety limits (e.g. -15°C for vaccines) within 2 hours, the platform automatically computes optimal diversion routes to the nearest cold-storage terminal.
+                Surfaces the nearest cold-storage terminals along the corridor so dispatchers can manually divert at-risk shipments when the reefer runs warm.
               </p>
             </div>
           </div>
@@ -302,7 +302,7 @@ export const ColdChainMonitor: React.FC = () => {
                 );
               })
             ) : (
-              <div className="w-full text-center text-slate-500 text-xs italic py-12">Computing Fourier thermal model...</div>
+              <div className="w-full text-center text-slate-500 text-xs italic py-12">Fetching live ambient temperature & computing spoilage risk...</div>
             )}
           </div>
 

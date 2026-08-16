@@ -2,7 +2,10 @@ import sqlite3
 import os
 from typing import List, Dict, Any
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "fleet_storage.db")
+# Keep runtime data out of the source tree: backend/data/fleet_storage.db
+DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "data")
+os.makedirs(DATA_DIR, exist_ok=True)
+DB_PATH = os.path.join(DATA_DIR, "fleet_storage.db")
 
 def init_db():
     """Initializes persistent SQLite database tables for real fleet telemetry and trip logs."""
@@ -21,7 +24,6 @@ def init_db():
             battery_charge_pct INTEGER NOT NULL,
             cargo_weight_kg REAL NOT NULL,
             cargo_temp_c REAL NOT NULL,
-            driver_fatigue TEXT NOT NULL,
             status TEXT NOT NULL,
             current_destination TEXT NOT NULL,
             signal_status TEXT NOT NULL,

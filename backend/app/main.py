@@ -5,17 +5,16 @@ from typing import List, Dict, Any, Optional
 import asyncio
 import json
 
-from app.dead_reckoning import simulate_gps_tunnel_scenario
 from app.vrp_solver import solve_vrp_problem
 from app.bin_packing_3d import BinPacking3DSolver
-from app.acoustic_diagnostics import analyze_engine_audio_fft
 from app.cold_chain import simulate_cold_chain_thermal_loss
 from app.data_generator import fleet_manager
 from app.database import save_vehicle_ping, fetch_recent_telemetry_logs, init_db
+from app.routing import build_route_geometry
 
 app = FastAPI(
     title="AETHERFLEET AI Platform",
-    description="High-performance logistics platform with Edge AI, EKF Dead Reckoning, 3D Bin Packing, V2V Platooning, and SQLite Time-Series Persistence",
+    description="Smart Fleet Coordination & Logistics platform: real-time fleet monitoring, route optimization, load allocation, and shipment tracking with SQLite Time-Series Persistence",
     version="2.0.0"
 )
 
@@ -39,18 +38,11 @@ class VRPRequest(BaseModel):
     customers: List[Dict[str, Any]]
     fleet: List[Dict[str, Any]]
     mode: Optional[str] = "balanced"
-    avoidTraffic: Optional[bool] = True
-    avoidLowBridges: Optional[bool] = True
 
 class PackingRequest(BaseModel):
     container_dim: Dict[str, float]
     max_weight_kg: float
     items: List[Dict[str, Any]]
-
-class AcousticScanRequest(BaseModel):
-    sample_rate: Optional[int] = 44100
-    duration_sec: Optional[float] = 2.0
-    anomaly_type: Optional[str] = "normal"
 
 class ColdChainRequest(BaseModel):
     ambient_temp_c: float
@@ -59,10 +51,8 @@ class ColdChainRequest(BaseModel):
     refrigeration_power_pct: float
     cargo_type: str
 
-class DeadReckoningRequest(BaseModel):
-    total_steps: Optional[int] = 60
-    tunnel_start: Optional[int] = 20
-    tunnel_end: Optional[int] = 40
+class RouteWaypointsRequest(BaseModel):
+    waypoints: List[Dict[str, Any]]  # [{"lat": float, "lng": float}, ...]
 
 @app.get("/")
 def read_root():
@@ -86,26 +76,14 @@ def get_telemetry_history(vehicle_id: str):
 def get_potholes():
     return {"potholes": fleet_manager.potholes}
 
-@app.get("/api/v2v/platoons")
-def get_v2v_platoons():
-    return {"platoons": fleet_manager.get_v2v_platoons()}
-
 @app.post("/api/optimize-route")
 def optimize_route(req: VRPRequest):
     return solve_vrp_problem(req.depot, req.customers, req.fleet, req.mode)
-
-@app.post("/api/dead-reckoning/simulate")
-def dead_reckoning_sim(req: DeadReckoningRequest):
-    return simulate_gps_tunnel_scenario(req.total_steps, req.tunnel_start, req.tunnel_end)
 
 @app.post("/api/pack-3d")
 def pack_3d_cargo(req: PackingRequest):
     solver = BinPacking3DSolver(req.container_dim, req.max_weight_kg)
     return solver.pack(req.items)
-
-@app.post("/api/acoustic-scan")
-def acoustic_scan(req: AcousticScanRequest):
-    return analyze_engine_audio_fft(req.sample_rate, req.duration_sec, req.anomaly_type)
 
 @app.post("/api/cold-chain/simulate")
 def cold_chain_sim(req: ColdChainRequest):
@@ -113,6 +91,14 @@ def cold_chain_sim(req: ColdChainRequest):
         req.ambient_temp_c, req.target_temp_c, req.door_opened_mins,
         req.refrigeration_power_pct, req.cargo_type
     )
+
+@app.post("/api/route/waypoints")
+def route_waypoints(req: RouteWaypointsRequest):
+    """Real road-network distance, travel-time and turn geometry for an ordered
+    list of waypoints (OSRM), with graceful straight-line fallback offline."""
+    if len(req.waypoints) < 2:
+        raise HTTPException(status_code=400, detail="Provide at least 2 waypoints")
+    return build_route_geometry(req.waypoints)
 
 @app.websocket("/ws/telemetry")
 async def websocket_telemetry_endpoint(websocket: WebSocket):
@@ -128,7 +114,6 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
             payload = {
                 "timestamp": asyncio.get_event_loop().time(),
                 "vehicles": updated_vehicles,
-                "platoons": fleet_manager.get_v2v_platoons(),
                 "potholes": fleet_manager.potholes
             }
             await websocket.send_text(json.dumps(payload))

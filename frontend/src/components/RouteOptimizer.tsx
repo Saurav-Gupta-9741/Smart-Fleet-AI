@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Navigation, Zap, Clock, ShieldCheck, CheckCircle2, Play, Sliders, Plus, Trash2, MapPin, AlertCircle, Info } from 'lucide-react';
-import { VoiceCopilot } from './VoiceCopilot';
+import L from 'leaflet';
 
 interface CustomerOrder {
   id: string;
@@ -12,11 +12,14 @@ interface CustomerOrder {
 
 export const RouteOptimizer: React.FC = () => {
   const [mode, setMode] = useState<string>('balanced');
-  const [avoidTraffic, setAvoidTraffic] = useState<boolean>(true);
-  const [avoidLowBridges, setAvoidLowBridges] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const [results, setResults] = useState<any>(null);
+
+  // Leaflet map refs for the optimized-routes visualization
+  const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const leafletMapRef = useRef<L.Map | null>(null);
+  const routeLayerRef = useRef<L.LayerGroup | null>(null);
 
   // Dynamic customer delivery stops
   const [customers, setCustomers] = useState<CustomerOrder[]>([
@@ -68,9 +71,7 @@ export const RouteOptimizer: React.FC = () => {
           depot: sampleDepot,
           customers: customers,
           fleet: sampleFleet,
-          mode: mode,
-          avoidTraffic,
-          avoidLowBridges
+          mode: mode
         })
       });
       const data = await res.json();
@@ -89,6 +90,96 @@ export const RouteOptimizer: React.FC = () => {
 
   const [showJudgeInfo, setShowJudgeInfo] = useState<boolean>(false);
 
+  const ROUTE_COLORS = ['#06b6d4', '#f59e0b', '#a855f7', '#22c55e', '#ef4444', '#3b82f6'];
+
+  // Initialize the optimized-routes map (created lazily once results are present)
+  useEffect(() => {
+    if (!results?.routes?.length || !mapContainerRef.current || leafletMapRef.current) return;
+    if (mapContainerRef.current.hasChildNodes()) return;
+
+    const map = L.map(mapContainerRef.current, { center: [28.5, 77.3], zoom: 10, zoomControl: true });
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      maxZoom: 19
+    }).addTo(map);
+    routeLayerRef.current = L.layerGroup().addTo(map);
+    leafletMapRef.current = map;
+
+    return () => {
+      map.remove();
+      leafletMapRef.current = null;
+      routeLayerRef.current = null;
+    };
+  }, [results]);
+
+  // Draw each optimized route (color-coded polyline + depot + stops) and fit bounds
+  useEffect(() => {
+    const map = leafletMapRef.current;
+    const layer = routeLayerRef.current;
+    if (!map || !layer || !results?.routes?.length) return;
+
+    layer.clearLayers();
+    const allPoints: [number, number][] = [];
+
+    // Depot marker
+    const depot = results.depot || { lat: 28.6139, lng: 77.2090 };
+    allPoints.push([depot.lat, depot.lng]);
+    L.marker([depot.lat, depot.lng], {
+      icon: L.divIcon({
+        className: 'custom-depot',
+        html: '<div style="background:#0f172a;color:#22d3ee;border:2px solid #22d3ee;border-radius:50%;width:26px;height:26px;display:flex;align-items:center;justify-content:center;font-size:13px;box-shadow:0 0 12px rgba(34,211,238,0.6)">🏭</div>',
+        iconSize: [26, 26], iconAnchor: [13, 13]
+      })
+    }).bindPopup('<div style="font-family:sans-serif;padding:4px"><strong>🏭 Depot</strong><br/><span style="color:#64748b;font-size:11px">Origin &amp; return point</span></div>')
+      .addTo(layer);
+
+    results.routes.forEach((r: any, idx: number) => {
+      const color = ROUTE_COLORS[idx % ROUTE_COLORS.length];
+
+      // Real road geometry from the solver (lng/lat pairs)
+      const geom: [number, number][] = (r.route_geometry || []).map((p: number[]) => [p[1], p[0]] as [number, number]);
+      if (geom.length >= 2) {
+        L.polyline(geom, { color, weight: 4, opacity: 0.9 }).addTo(layer);
+        geom.forEach(pt => allPoints.push(pt));
+      } else if (r.waypoints?.length >= 2) {
+        // Fallback: straight-line connection of the assigned stops
+        const pts = r.waypoints.map((w: any) => [w.lat, w.lng] as [number, number]);
+        L.polyline(pts, { color, weight: 3, opacity: 0.7, dashArray: '5 6' }).addTo(layer);
+        pts.forEach(pt => allPoints.push(pt));
+      }
+
+      // Numbered stop markers
+      (r.waypoints || []).forEach((w: any, wIdx: number) => {
+        const isDepot = wIdx === 0 || wIdx === (r.waypoints.length - 1);
+        if (isDepot) return;
+        L.marker([w.lat, w.lng], {
+          icon: L.divIcon({
+            className: 'custom-stop',
+            html: `<div style="background:${color};color:#fff;border:2px solid #fff;border-radius:50%;width:20px;height:20px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:bold">${wIdx}</div>`,
+            iconSize: [20, 20], iconAnchor: [10, 10]
+          })
+        }).bindPopup(`<div style="font-family:sans-serif;padding:4px"><strong>${r.vehicle_id}</strong> → ${w.name}<br/><span style="color:#64748b;font-size:11px">${w.demand_kg ? w.demand_kg + ' kg demand' : 'Stop'}</span></div>`)
+          .addTo(layer);
+      });
+
+      // Route label badge at the first stop
+      const firstStop = (r.waypoints || [])[1];
+      if (firstStop) {
+        L.marker([firstStop.lat, firstStop.lng], {
+          icon: L.divIcon({
+            className: 'custom-label',
+            html: `<div style="background:${color};color:#fff;font-size:9px;font-weight:bold;padding:1px 6px;border-radius:10px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,0.4)">${r.vehicle_id}</div>`,
+            iconSize: [40, 16], iconAnchor: [20, 0]
+          })
+        }).addTo(layer);
+      }
+    });
+
+    if (allPoints.length >= 2) {
+      map.fitBounds(L.latLngBounds(allPoints), { padding: [50, 50], maxZoom: 12 });
+    }
+  }, [results]);
+
   return (
     <div className="space-y-6">
       {/* Top Banner */}
@@ -96,13 +187,20 @@ export const RouteOptimizer: React.FC = () => {
         <div>
           <div className="flex items-center gap-2 mb-1">
             <Navigation className="w-6 h-6 text-cyan-400" />
-            <h2 className="text-xl font-bold font-['Outfit'] text-white">Dynamic Traffic-Weighted CVRP 2-Opt Routing Engine</h2>
+            <h2 className="text-xl font-bold font-['Outfit'] text-white">Capacitated Multi-Stop CVRP Routing Engine</h2>
             <span className="px-2.5 py-0.5 text-xs font-semibold bg-cyan-950 text-cyan-300 border border-cyan-800 rounded-full">
               Clarke-Wright + 2-Opt Heuristic
             </span>
+            <span className={`px-2.5 py-0.5 text-xs font-semibold rounded-full border ${
+              (results?.summary?.distance_source === 'osrm_road_network')
+                ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
+                : 'bg-amber-950 text-amber-300 border-amber-800'
+            }`}>
+              {(results?.summary?.distance_source === 'osrm_road_network') ? '● LIVE ROAD NETWORK (OSRM)' : 'STRAIGHT-LINE ESTIMATE'}
+            </span>
           </div>
           <p className="text-xs text-slate-400">
-            Balances payload capacity, real-time traffic factors, bridge height limits, and axle weights to compute optimal multi-stop routes in under 50ms.
+            Allocates delivery stops across the fleet respecting each truck's capacity, then refines each route with a 2-opt local search. Distances and travel times use the real OSRM road network (auto-falls back to straight-line if offline).
           </p>
         </div>
 
@@ -136,7 +234,7 @@ export const RouteOptimizer: React.FC = () => {
               JUDGES' EVALUATION BRIEF: CAPACITATED VEHICLE ROUTING ALGORITHMS (CVRP)
             </div>
             <span className="text-[10px] font-mono bg-cyan-900 px-2 py-0.5 rounded text-cyan-200">
-              POLYNOMIAL TIME O(N log N)
+              SAVED HEURISTIC
             </span>
           </div>
 
@@ -151,14 +249,14 @@ export const RouteOptimizer: React.FC = () => {
             <div className="bg-slate-950/80 p-3.5 rounded-xl border border-slate-800 space-y-1">
               <h4 className="font-bold text-cyan-400">2. 2-Opt Local Search Refinement</h4>
               <p className="text-[11px] text-slate-400">
-                Iteratively uncrosses overlapping route paths by reversing sub-segments whenever swapped paths reduce distance, eliminating criss-cross driving and saving up to 35% empty kilometers.
+                Iteratively uncrosses overlapping route paths by reversing sub-segments whenever a swap reduces total distance, eliminating criss-cross driving.
               </p>
             </div>
 
             <div className="bg-slate-950/80 p-3.5 rounded-xl border border-slate-800 space-y-1">
-              <h4 className="font-bold text-purple-400">3. Highway & Traffic Constraints</h4>
+              <h4 className="font-bold text-purple-400">3. Gain vs Naive Baseline</h4>
               <p className="text-[11px] text-slate-400">
-                Weights real-time traffic congestion factors and restricts heavy freight trucks away from low-clearance railway bridges and narrow residential streets.
+                Compares the optimized fleet distance against a naive depot-out-and-back baseline for every stop, reporting the real distance saved by the heuristic.
               </p>
             </div>
           </div>
@@ -199,34 +297,6 @@ export const RouteOptimizer: React.FC = () => {
                 </button>
               ))}
             </div>
-          </div>
-
-          <div className="space-y-2 text-xs">
-            <label className="flex items-center gap-2 p-3 bg-slate-950 rounded-xl border border-slate-800 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={avoidTraffic}
-                onChange={(e) => setAvoidTraffic(e.target.checked)}
-                className="accent-cyan-500 w-4 h-4"
-              />
-              <div>
-                <div className="font-bold text-white">Avoid Heavy Traffic Jams</div>
-                <div className="text-[11px] text-slate-400">Weights congestion factor vs travel time</div>
-              </div>
-            </label>
-
-            <label className="flex items-center gap-2 p-3 bg-slate-950 rounded-xl border border-slate-800 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={avoidLowBridges}
-                onChange={(e) => setAvoidLowBridges(e.target.checked)}
-                className="accent-cyan-500 w-4 h-4"
-              />
-              <div>
-                <div className="font-bold text-white">Avoid Low Bridges / Narrow Streets</div>
-                <div className="text-[11px] text-slate-400">Restricts routes to heavy logistics corridors</div>
-              </div>
-            </label>
           </div>
 
           {/* Dynamic Customer Order Stops List */}
@@ -317,11 +387,22 @@ export const RouteOptimizer: React.FC = () => {
                 </div>
 
                 <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
-                  <div className="text-slate-500 text-[10px]">VRP OPTIMALITY GAIN</div>
-                  <div className="text-base font-extrabold text-amber-400 font-mono">
-                    +{results.summary.accuracy_score}%
+                  <div className="text-slate-500 text-[10px]">TOTAL TRAVEL TIME</div>
+                  <div className="text-base font-extrabold text-emerald-400 font-mono">
+                    {Math.round((results.routes || []).reduce((a: number, r: any) => a + (r.estimated_time_mins || 0), 0))} min
                   </div>
                 </div>
+
+                <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
+                  <div className="text-slate-500 text-[10px]">DISTANCE SAVED (vs NAIVE)</div>
+                  <div className="text-base font-extrabold text-amber-400 font-mono">
+                    +{results.summary.gain_vs_naive_pct}%
+                  </div>
+                </div>
+              </div>
+              <div className="text-[10px] text-slate-500 flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-slate-600" />
+                Data source: {results.summary.distance_source === 'osrm_road_network' ? 'OSRM live road network' : 'haversine straight-line fallback (offline)'}
               </div>
 
               {/* Vehicle Routes Cards */}
@@ -375,6 +456,29 @@ export const RouteOptimizer: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Optimized Routes Map — real road geometry from the solver */}
+      {results && results.routes?.length > 0 && (
+        <div className="glass-panel p-5 rounded-2xl border border-slate-800 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-bold font-['Outfit'] text-white flex items-center gap-2">
+              <MapPin className="w-4 h-4 text-cyan-400" /> Optimized Routes on Live Road Network
+            </h3>
+            <div className="flex items-center gap-3 text-[10px]">
+              {results.routes.map((r: any, idx: number) => (
+                <span key={idx} className="flex items-center gap-1.5 text-slate-300">
+                  <span className="w-3 h-1.5 rounded" style={{ background: ROUTE_COLORS[idx % ROUTE_COLORS.length] }} />
+                  {r.vehicle_id}
+                </span>
+              ))}
+            </div>
+          </div>
+          <div ref={mapContainerRef} className="h-[420px] w-full rounded-xl overflow-hidden border border-slate-800 z-0" />
+          <p className="text-[10px] text-slate-500">
+            Routes rendered from real OSRM road geometry (solid lines). Each truck's assigned stops are numbered; 🏭 marks the depot.
+          </p>
+        </div>
+      )}
     </div>
   );
 };

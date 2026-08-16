@@ -1,10 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { AlertTriangle, Radio, Bluetooth, Smartphone, ShieldCheck, Info, Zap, Plus, Flame, MapPin } from 'lucide-react';
+import { AlertTriangle, Radio, Smartphone, ShieldCheck, Info, Zap, Plus, Flame, MapPin } from 'lucide-react';
 
 export const RoadHazardRadar: React.FC = () => {
   const [potholes, setPotholes] = useState<any[]>([]);
   const [motionSensorActive, setMotionSensorActive] = useState<boolean>(false);
-  const [bluetoothStatus, setBluetoothStatus] = useState<string>('DISCONNECTED');
   const [currentGForce, setCurrentGForce] = useState<number>(1.0);
   const [showJudgeInfo, setShowJudgeInfo] = useState<boolean>(false);
 
@@ -14,29 +13,6 @@ export const RoadHazardRadar: React.FC = () => {
       .then(data => setPotholes(data.potholes || []))
       .catch(err => console.error(err));
   }, []);
-
-  // Connect to Real ELM327 OBD-II Bluetooth Scanner Dongle via Web Bluetooth API
-  const connectOBD2Bluetooth = async () => {
-    try {
-      setBluetoothStatus('SEARCHING...');
-      const navBluetooth = (navigator as any).bluetooth;
-      if (!navBluetooth) {
-        alert('Web Bluetooth API is not supported on this browser (Use Google Chrome or Microsoft Edge).');
-        setBluetoothStatus('NOT_SUPPORTED');
-        return;
-      }
-
-      const device = await navBluetooth.requestDevice({
-        acceptAllDevices: true,
-        optionalServices: ['00001101-0000-1000-8000-00805f9b34fb'] // Standard SPP Bluetooth Service UUID
-      });
-
-      setBluetoothStatus(`CONNECTED TO ${device.name || 'ELM327 OBD-II'}`);
-    } catch (err) {
-      console.warn('Bluetooth connection error:', err);
-      setBluetoothStatus('DISCONNECTED');
-    }
-  };
 
   // Real Mobile DeviceMotion Accelerometer Listener
   const handleMotionRef = useRef<(event: DeviceMotionEvent) => void>();
@@ -122,11 +98,11 @@ export const RoadHazardRadar: React.FC = () => {
             <AlertTriangle className="w-6 h-6 text-rose-400" />
             <h2 className="text-xl font-bold font-['Outfit'] text-white">Crowdsourced Pothole & Road Hazard Radar</h2>
             <span className="px-2.5 py-0.5 text-xs font-semibold bg-rose-950 text-rose-300 border border-rose-800 rounded-full">
-              Mobile Accelerometer + OBD-II Telematics
+              Mobile Accelerometer Telemetry
             </span>
           </div>
           <p className="text-xs text-slate-400">
-            Crowdsources physical vertical G-force shock waves across active freight trucks using phone accelerometers and OBD-II CAN bus telematics to map highway hazards live.
+            Crowdsources vertical G-force shock waves across active freight trucks using phone accelerometers to map highway hazards live.
           </p>
         </div>
 
@@ -150,14 +126,6 @@ export const RoadHazardRadar: React.FC = () => {
             >
               <Smartphone className="w-4 h-4" />
               {motionSensorActive ? 'Mobile Sensor ACTIVE' : 'Enable Mobile Sensor'}
-            </button>
-
-            <button
-              onClick={connectOBD2Bluetooth}
-              className="flex items-center gap-2 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-xl transition shadow-lg shadow-blue-600/30"
-              aria-label="Connect OBD-II Dongle"
-            >
-              <Bluetooth className="w-4 h-4" /> Connect OBD-II
             </button>
           </div>
         </div>
@@ -185,16 +153,16 @@ export const RoadHazardRadar: React.FC = () => {
             </div>
 
             <div className="bg-slate-950/80 p-3.5 rounded-xl border border-slate-800 space-y-1">
-              <h4 className="font-bold text-cyan-400">2. Real-Time Proximity Broadcast</h4>
+              <h4 className="font-bold text-cyan-400">2. Fleet-Wide Hazard Sharing</h4>
               <p className="text-[11px] text-slate-400">
-                When a leading truck hits a pothole, the hazard is instantly broadcasted to all trailing vehicles within 1.5 km, alerting drivers in their in-cab HUD (~450m advance warning).
+                Reported hazards are shared across the fleet dashboard so operators and trailing drivers can see where road incidents have been flagged along the corridor.
               </p>
             </div>
 
             <div className="bg-slate-950/80 p-3.5 rounded-xl border border-slate-800 space-y-1">
-              <h4 className="font-bold text-emerald-400">3. NHAI Road Maintenance Export</h4>
+              <h4 className="font-bold text-emerald-400">3. Geotagged Hazard Log</h4>
               <p className="text-[11px] text-slate-400">
-                Aggregates road shock telemetry to provide highway authorities (NHAI / MORTH) with exact geospatial heatmaps of deteriorating road sections for proactive resurfacing.
+                Every reported incident is stored with its GPS coordinates and G-force reading, building a geo-tagged log that can be handed to road-maintenance authorities.
               </p>
             </div>
           </div>
@@ -221,11 +189,6 @@ export const RoadHazardRadar: React.FC = () => {
               <div className={`text-2xl font-black font-mono ${currentGForce > 2.5 ? 'text-rose-400 animate-pulse' : 'text-cyan-400'}`}>
                 {currentGForce} G
               </div>
-            </div>
-
-            <div className="p-3.5 bg-slate-950 rounded-xl border border-slate-800 space-y-1">
-              <div className="text-slate-500 text-[10px]">WEB BLUETOOTH OBD-II STATUS</div>
-              <div className="text-xs font-bold text-purple-300 font-mono">{bluetoothStatus}</div>
             </div>
           </div>
 

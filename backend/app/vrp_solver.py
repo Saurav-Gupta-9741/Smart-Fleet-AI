@@ -2,16 +2,10 @@ import numpy as np
 import time
 import math
 from typing import List, Dict, Any
+from app.routing import haversine_km, osrm_table, build_route_geometry
 
 def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Calculates distance in kilometers between two lat/lng coordinates."""
-    R = 6371.0 # Earth radius in km
-    dlat = math.radians(lat2 - lat1)
-    dlon = math.radians(lon2 - lon1)
-    a = (math.sin(dlat / 2) ** 2 +
-         math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon / 2) ** 2)
-    c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-    return R * c
+    return haversine_km(lat1, lon1, lat2, lon2)
 
 class VRPSolver:
     """
@@ -30,18 +24,27 @@ class VRPSolver:
 def solve_vrp_problem(depot: Dict[str, float], customers: List[Dict[str, Any]], fleet: List[Dict[str, Any]], mode: str = "balanced") -> Dict[str, Any]:
     start_time = time.time()
     
-    # Coordinates matrix
+    # Coordinates matrix. Prefer real road-network (OSRM) distance + duration
+    # matrices; fall back to straight-line haversine + estimated duration offline.
     locations = [depot] + customers
     n = len(locations)
     dist_matrix = np.zeros((n, n))
+    dur_matrix = np.zeros((n, n))
+    distance_source = "haversine_fallback"
 
-    for i in range(n):
-        for j in range(n):
-            if i != j:
-                dist_matrix[i][j] = haversine_distance(
-                    locations[i]["lat"], locations[i]["lng"],
-                    locations[j]["lat"], locations[j]["lng"]
-                )
+    try:
+        osrm = osrm_table(locations)
+        dist_matrix = np.array(osrm["dist_km"], dtype=float)
+        dur_matrix = np.array(osrm["dur_min"], dtype=float)  # minutes per leg
+        distance_source = "osrm_road_network"
+    except Exception:
+        for i in range(n):
+            for j in range(n):
+                if i != j:
+                    d = haversine_km(locations[i]["lat"], locations[i]["lng"],
+                                     locations[j]["lat"], locations[j]["lng"])
+                    dist_matrix[i][j] = d
+                    dur_matrix[i][j] = (d / 45.0) * 60.0  # minutes at ~45 km/h avg
 
     # Naive baseline distance calculation (sequential allocation without optimization)
     naive_dist = sum(dist_matrix[0][i] + dist_matrix[i][0] for i in range(1, n))
@@ -92,10 +95,16 @@ def solve_vrp_problem(depot: Dict[str, float], customers: List[Dict[str, Any]], 
             # 2-Opt Optimization for individual route
             curr_route = opt_2_route(curr_route, dist_matrix, iterations=10 if mode=="fast" else (30 if mode=="balanced" else 80))
             
-            # Build full route details with waypoints
+            # Build full route details with waypoints + real road geometry
             route_dist = calculate_route_distance(curr_route, dist_matrix)
+            route_dur = (
+                dur_matrix[0][curr_route[0]]
+                + sum(float(dur_matrix[curr_route[k]][curr_route[k+1]]) for k in range(len(curr_route) - 1))
+                + dur_matrix[curr_route[-1]][0]
+            ) if len(curr_route) > 0 else 0.0
             waypoints = [depot] + [customers[c-1] for c in curr_route] + [depot]
-            
+            geometry = build_route_geometry(waypoints)
+
             routes.append({
                 "vehicle_id": vehicle.get("id", "V-001"),
                 "vehicle_name": vehicle.get("name", "Truck"),
@@ -103,18 +112,21 @@ def solve_vrp_problem(depot: Dict[str, float], customers: List[Dict[str, Any]], 
                 "utilized_load_kg": curr_load,
                 "utilization_pct": round((curr_load / v_capacity) * 100, 1),
                 "total_distance_km": round(route_dist, 2),
-                "estimated_time_mins": round(route_dist * 2.1 + len(curr_route) * 10, 1),
-                "waypoints": waypoints
+                "estimated_time_mins": round(float(route_dur), 1),
+                "waypoints": waypoints,
+                "route_geometry": geometry["geometry"],
+                "geometry_source": geometry["source"]
             })
 
     exec_time_ms = round((time.time() - start_time) * 1000, 2)
     total_dist = sum(r["total_distance_km"] for r in routes)
 
-    # Real calculated optimization efficiency improvement vs baseline
-    calculated_gain_pct = round(max(0.0, ((naive_dist - total_dist) / naive_dist) * 100), 1) if naive_dist > 0 else 18.5
+    # Real calculated optimization efficiency improvement vs the naive baseline
+    calculated_gain_pct = round(max(0.0, ((naive_dist - total_dist) / naive_dist) * 100), 1) if naive_dist > 0 else 0.0
 
     return {
         "routes": routes,
+        "depot": depot,
         "summary": {
             "total_vehicles_used": len(routes),
             "unassigned_orders": len(unassigned),
@@ -123,7 +135,8 @@ def solve_vrp_problem(depot: Dict[str, float], customers: List[Dict[str, Any]], 
             "distance_saved_km": round(max(0.0, naive_dist - total_dist), 2),
             "execution_time_ms": exec_time_ms,
             "optimization_mode": mode,
-            "accuracy_score": calculated_gain_pct
+            "distance_source": distance_source,
+            "gain_vs_naive_pct": calculated_gain_pct
         }
     }
 

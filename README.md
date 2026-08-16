@@ -134,12 +134,10 @@ npm run dev
 Smart-Fleet-AI/
 ├── backend/
 │   ├── app/
-│   │   ├── acoustic_diagnostics.py   # FFT DSP spectral engine analysis
 │   │   ├── bin_packing_3d.py         # 3D Box packing & Axle CoG physics
 │   │   ├── cold_chain.py             # Fourier thermal heat flux model
 │   │   ├── data_generator.py         # Pan-India corridor vehicle simulator
 │   │   ├── database.py               # SQLite time-series FIFO persistence
-│   │   ├── dead_reckoning.py         # EKF sensor fusion simulation
 │   │   ├── main.py                   # FastAPI REST & WebSocket routers
 │   │   └── vrp_solver.py             # Clarke-Wright + 2-Opt CVRP engine
 │   ├── requirements.txt
@@ -148,20 +146,15 @@ Smart-Fleet-AI/
 ├── frontend/
 │   ├── src/
 │   │   ├── components/
-│   │   │   ├── AcousticDiagnostics.tsx  # FFT sound analyzer & mic scan
 │   │   │   ├── Cargo3DPacker.tsx        # 3D container & axle balance
 │   │   │   ├── ColdChainMonitor.tsx     # Open-Meteo thermal sentinel
 │   │   │   ├── CommandCenter.tsx        # Pan-India OpenStreetMap GIS hub
 │   │   │   ├── CustomerTracking.tsx     # 1-Click shipment tracking portal
-│   │   │   ├── DeadReckoningSim.tsx     # EKF GPS tunnel blackout lab
 │   │   │   ├── DriverCockpit.tsx        # 56px+ Touch In-Cab HUD
-│   │   │   ├── EdgeFatigueMonitor.tsx   # Computer vision EAR blink tracker
 │   │   │   ├── GlobalEventTicker.tsx    # Live telemetry marquee ribbon
 │   │   │   ├── Navbar.tsx               # 3-Tier workspace switcher
-│   │   │   ├── RoadHazardRadar.tsx      # Mobile accelerometer G-force radar
-│   │   │   ├── RouteOptimizer.tsx       # 2-Opt route optimizer & stops
-│   │   │   ├── V2VPlatooning.tsx        # Aerodynamic drafting simulator
-│   │   │   └── VoiceCopilot.tsx         # In-cab hands-free voice AI
+│   │   │   ├── RoadHazardRadar.tsx      # Road hazard proximity radar
+│   │   │   └── RouteOptimizer.tsx       # 2-Opt route optimizer & stops
 │   │   ├── App.tsx
 │   │   ├── index.css
 │   │   └── main.tsx

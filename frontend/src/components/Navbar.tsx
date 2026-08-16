@@ -1,13 +1,9 @@
 import React from 'react';
-import { 
-  Truck, 
-  MapPin, 
-  Navigation, 
-  Radio, 
-  Box, 
-  Activity, 
-  Eye, 
-  Zap, 
+import {
+  Truck,
+  MapPin,
+  Navigation,
+  Box,
   AlertTriangle,
   User,
   Thermometer,
@@ -43,11 +39,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   // Edge Telematics Lab sub-tabs
   const edgeLabTabs = [
-    { id: 'dead_reckoning', label: 'EKF Dead Reckoning', icon: Radio },
     { id: 'cold_chain', label: 'Predictive Cold Chain', icon: Thermometer },
-    { id: 'acoustic', label: 'FFT Engine Diagnostic', icon: Activity },
-    { id: 'fatigue', label: 'Driver Fatigue AI', icon: Eye },
-    { id: 'platoon', label: 'V2V Platooning Hub', icon: Zap },
     { id: 'hazards', label: 'Road Hazard Radar', icon: AlertTriangle },
   ];
 
@@ -122,8 +114,8 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             onClick={() => {
               setActiveWorkspace('edge_lab');
-              if (!['dead_reckoning', 'cold_chain', 'acoustic', 'fatigue', 'platoon', 'hazards'].includes(activeTab)) {
-                setActiveTab('dead_reckoning');
+              if (!['cold_chain', 'hazards'].includes(activeTab)) {
+                setActiveTab('cold_chain');
               }
             }}
             aria-label="Switch to Edge AI & Telematics Lab"

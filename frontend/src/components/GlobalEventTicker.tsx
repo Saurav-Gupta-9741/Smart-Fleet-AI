@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Radio, Zap, Thermometer, ShieldAlert, Navigation, Activity } from 'lucide-react';
+import { Thermometer, ShieldAlert, Navigation, Activity } from 'lucide-react';
 
 interface Vehicle {
   id: string;
@@ -13,11 +13,9 @@ interface Vehicle {
   cargo_weight_kg: number;
   capacity_kg: number;
   cargo_temp_c: number;
-  driver_fatigue: string;
   status: string;
   current_destination: string;
   signal_status: string;
-  platoon_id?: string | null;
 }
 
 interface GlobalEventTickerProps {
@@ -43,17 +41,6 @@ export const GlobalEventTicker: React.FC<GlobalEventTickerProps> = ({ vehicles, 
     const items: Array<{ id: string; type: string; text: string; icon: any; color: string }> = [];
 
     vehicles.forEach((v) => {
-      // Platoon Event
-      if (v.platoon_id) {
-        items.push({
-          id: `${v.id}-platoon`,
-          type: 'V2V PLATOON',
-          text: `${v.id} (${v.driver_name}) locked in Platoon ${v.platoon_id} • 14.2% Aerodynamic Fuel Save`,
-          icon: Zap,
-          color: 'text-amber-400'
-        });
-      }
-
       // Cold Chain Reefer Event
       if (v.cargo_temp_c < 0) {
         items.push({
@@ -66,11 +53,11 @@ export const GlobalEventTicker: React.FC<GlobalEventTickerProps> = ({ vehicles, 
       }
 
       // Safety / Attention Alert
-      if (v.status === 'ATTENTION_REQUIRED' || v.driver_fatigue !== 'ALERT') {
+      if (v.status === 'ATTENTION_REQUIRED') {
         items.push({
           id: `${v.id}-safety`,
           type: 'SAFETY ALERT',
-          text: `${v.id} (${v.driver_name}) Fatigue Flagged: ${v.driver_fatigue} • Cab Alert Engaged`,
+          text: `${v.id} (${v.driver_name}) flagged: ${v.status} • Cab Alert Engaged`,
           icon: ShieldAlert,
           color: 'text-rose-400'
         });
@@ -86,15 +73,6 @@ export const GlobalEventTicker: React.FC<GlobalEventTickerProps> = ({ vehicles, 
           color: 'text-emerald-400'
         });
       }
-    });
-
-    // Add EKF telemetry sync indicator
-    items.push({
-      id: 'ekf-sync',
-      type: 'EKF DEAD RECKONING',
-      text: `Extended Kalman Filter active on all ${vehicles.length} Pan-India units • Covariance bounds nominal`,
-      icon: Radio,
-      color: 'text-purple-400'
     });
 
     return items;
